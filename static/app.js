@@ -279,6 +279,14 @@ async function sendToFreddy(promptText) {
     state.history.push({ role: "user", text: cleaned });
     state.history.push({ role: "assistant", text: data.reply });
 
+    // In cloud/serverless mode, open returned URLs in the user's browser
+    for (const act of data.actions || []) {
+      const targetUrl = act.result?.open_in_browser;
+      if (targetUrl) {
+        window.open(targetUrl, "_blank", "noopener,noreferrer");
+      }
+    }
+
     appendMessage("assistant", data.reply, data.actions || [], data.model || "");
     speakText(data.reply);
   } catch (err) {

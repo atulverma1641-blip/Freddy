@@ -1,4 +1,4 @@
-"""Persistent local configuration and API key storage for Freddy."""
+"""Persistent local and serverless-safe configuration storage for Freddy."""
 
 from __future__ import annotations
 
@@ -10,11 +10,12 @@ from typing import Any
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent
-CONFIG_FILE = BASE_DIR / "freddy_config.json"
+IS_SERVERLESS = bool(os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
+CONFIG_FILE = Path("/tmp/freddy_config.json") if IS_SERVERLESS else BASE_DIR / "freddy_config.json"
 ENV_FILE = BASE_DIR / ".env"
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    "provider": "ollama",
+    "provider": "gemini",
     "gemini_api_key": "",
     "model": "gemini-3.8-flash",
     "ollama_url": "http://127.0.0.1:11434",
@@ -29,8 +30,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
 
 def load_config() -> dict[str, Any]:
-    """Load configuration from freddy_config.json and environment variables."""
-    load_dotenv(ENV_FILE, override=False)
+    """Load configuration from environment variables and freddy_config.json."""
+    if ENV_FILE.exists():
+        load_dotenv(ENV_FILE, override=False)
     config = dict(DEFAULT_CONFIG)
 
     if CONFIG_FILE.exists():
@@ -45,11 +47,15 @@ def load_config() -> dict[str, Any]:
     if not config["gemini_api_key"] and env_key:
         config["gemini_api_key"] = env_key
 
+    env_model = os.getenv("GEMINI_MODEL", "").strip()
+    if env_model:
+        config["model"] = env_model
+
     return config
 
 
 def save_config(updates: dict[str, Any]) -> dict[str, Any]:
-    """Persist configuration updates to freddy_config.json and .env."""
+    """Persist configuration updates safely (uses /tmp on read-only serverless filesystems)."""
     current = load_config()
     for key, value in updates.items():
         if key not in DEFAULT_CONFIG:
@@ -62,11 +68,19 @@ def save_config(updates: dict[str, Any]) -> dict[str, Any]:
         else:
             current[key] = value
 
-    CONFIG_FILE.write_text(json.dumps(current, indent=2), encoding="utf-8")
+    try:
+        CONFIG_FILE.write_text(json.dumps(current, indent=2), encoding="utf-8")
+    except OSError:
+        # Fallback to /tmp if project directory is read-only
+        Path("/tmp/freddy_config.json").write_text(json.dumps(current, indent=2), encoding="utf-8")
 
-    # Also mirror GEMINI_API_KEY in .env for convenience
+    # Mirror GEMINI_API_KEY in .env only when running locally with a writable workspace
     api_key = current.get("gemini_api_key", "")
-    ENV_FILE.write_text(f"GEMINI_API_KEY={api_key}\n", encoding="utf-8")
+    if not IS_SERVERLESS:
+        try:
+            ENV_FILE.write_text(f"GEMINI_API_KEY={api_key}\n", encoding="utf-8")
+        except OSError:
+            pass
     os.environ["GEMINI_API_KEY"] = api_key
     return current
 

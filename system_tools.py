@@ -14,6 +14,8 @@ import urllib.request
 import webbrowser
 from typing import Any
 
+IS_SERVERLESS = bool(os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
+
 # Common Windows application mappings (lowercase alias -> executable or URI)
 WINDOWS_APPS: dict[str, str] = {
     "notepad": "notepad.exe",
@@ -50,6 +52,13 @@ WINDOWS_APPS: dict[str, str] = {
 
 def open_application(app_name: str) -> dict[str, Any]:
     """Open a desktop application or system utility by name."""
+    if IS_SERVERLESS:
+        return {
+            "ok": False,
+            "action": "open_application",
+            "app": app_name,
+            "message": f"Opening desktop app '{app_name}' is only available when running Freddy locally on your PC.",
+        }
     cleaned = app_name.strip().lower()
     if not cleaned:
         return {"ok": False, "message": "No application name provided."}
@@ -144,13 +153,15 @@ def search_web(query: str, engine: str = "google") -> dict[str, Any]:
     url = urls.get(engine_key, urls["google"])
 
     try:
-        webbrowser.open(url)
+        if not IS_SERVERLESS:
+            webbrowser.open(url)
         return {
             "ok": True,
             "action": "search_web",
             "query": cleaned_query,
             "engine": engine_key,
             "url": url,
+            "open_in_browser": url if IS_SERVERLESS else None,
             "message": f"Searched {engine_key} for '{cleaned_query}'.",
         }
     except Exception as exc:
@@ -171,11 +182,13 @@ def open_url(url: str) -> dict[str, Any]:
         return {"ok": False, "action": "open_url", "message": "Invalid URL."}
 
     try:
-        webbrowser.open(cleaned)
+        if not IS_SERVERLESS:
+            webbrowser.open(cleaned)
         return {
             "ok": True,
             "action": "open_url",
             "url": cleaned,
+            "open_in_browser": cleaned if IS_SERVERLESS else None,
             "message": f"Opened {cleaned}.",
         }
     except Exception as exc:
@@ -337,12 +350,14 @@ def play_youtube_song(song_name: str) -> dict[str, Any]:
         pass
 
     try:
-        webbrowser.open(watch_url)
+        if not IS_SERVERLESS:
+            webbrowser.open(watch_url)
         return {
             "ok": True,
             "action": "play_youtube_song",
             "song": cleaned,
             "url": watch_url,
+            "open_in_browser": watch_url if IS_SERVERLESS else None,
             "message": f"Playing '{cleaned}' on YouTube.",
         }
     except Exception as exc:
