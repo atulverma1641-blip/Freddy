@@ -1,8 +1,10 @@
 /* Freddy AI Voice Assistant — Frontend Controller */
 
+const IS_MOBILE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
 const state = {
   assistantState: "standby", // standby | listening | thinking | speaking
-  provider: "ollama",
+  provider: "gemini",
   wakeWordEnabled: true,
   wakeWord: "hey freddy",
   executeCommands: true,
@@ -10,6 +12,7 @@ const state = {
   ttsPitch: 1.0,
   ttsVoice: "",
   hasApiKey: false,
+  audioUnlocked: false,
   history: [],
   awaitingCommandAfterWake: false,
   recognition: null,
@@ -78,21 +81,57 @@ function setAssistantState(newState, subtitle) {
 
 function playWakeChime() {
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!state.audioCtx) state.audioCtx = new AudioCtx();
+    if (state.audioCtx.state === "suspended") {
+      state.audioCtx.resume();
+    }
+    const now = state.audioCtx.currentTime;
+    const osc = state.audioCtx.createOscillator();
+    const gain = state.audioCtx.createGain();
     osc.type = "sine";
     osc.frequency.setValueAtTime(587.33, now);
     osc.frequency.exponentialRampToValueAtTime(880, now + 0.14);
     gain.gain.setValueAtTime(0.08, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(state.audioCtx.destination);
     osc.start(now);
     osc.stop(now + 0.23);
   } catch {
     // Ignore audio context autoplay restrictions
+  }
+}
+
+/**
+ * Unlock Web Audio & speechSynthesis synchronously inside a user gesture
+ * so mobile Safari / Chrome do not block TTS after async fetch calls.
+ */
+function unlockMobileAudio() {
+  if (state.audioUnlocked) return;
+  state.audioUnlocked = true;
+
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) {
+      if (!state.audioCtx) state.audioCtx = new AudioCtx();
+      if (state.audioCtx.state === "suspended") {
+        state.audioCtx.resume();
+      }
+    }
+  } catch {
+    // Ignore
+  }
+
+  try {
+    if ("speechSynthesis" in window) {
+      const prime = new SpeechSynthesisUtterance(" ");
+      prime.volume = 0;
+      prime.rate = 2;
+      window.speechSynthesis.speak(prime);
+    }
+  } catch {
+    // Ignore
   }
 }
 
@@ -386,15 +425,22 @@ function normalizeWakeVariants(phrase) {
 }
 
 function initSpeechRecognition() {
+  if (!window.isSecureContext) {
+    const msg = "Microphone requires HTTPS. Open Freddy using your https:// URL.";
+    els.liveTranscript.textContent = msg;
+    showToast(msg);
+    return;
+  }
+
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRec) {
-    els.liveTranscript.textContent =
-      "Voice input requires Chrome or Edge. You can still type below.";
+    const msg = "Voice input is not supported in this browser. Use Chrome/Safari or type below.";
+    els.liveTranscript.textContent = msg;
     return;
   }
 
   const rec = new SpeechRec();
-  rec.continuous = true;
+  rec.continuous = !IS_MOBILE;
   rec.interimResults = true;
   rec.lang = "en-US";
 
@@ -477,17 +523,32 @@ function initSpeechRecognition() {
   };
 
   rec.onerror = (e) => {
-    if (e.error === "not-allowed") {
-      showToast("Microphone permission denied.");
+    state.isRecognitionActive = false;
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      const msg = "Microphone permission denied. Please allow mic access in browser settings.";
+      showToast(msg);
+      setAssistantState("standby", msg);
       state.wakeWordEnabled = false;
+      state.awaitingCommandAfterWake = false;
       updateWakeToggleUI();
+    } else if (e.error === "audio-capture") {
+      const msg = "No microphone found. Check your device audio input.";
+      showToast(msg);
+      setAssistantState("standby", msg);
+      state.awaitingCommandAfterWake = false;
+    } else if (e.error === "network") {
+      showToast("Voice recognition network error. Check your internet connection.");
+    } else if (e.error === "no-speech" && IS_MOBILE && state.awaitingCommandAfterWake) {
+      state.awaitingCommandAfterWake = false;
+      setAssistantState("standby", "No speech heard. Tap the orb to try again.");
     }
   };
 
   rec.onend = () => {
     state.isRecognitionActive = false;
-    // Always auto-restart: keeps the mic open for wake word OR active command listening
-    if (state.wakeWordEnabled || state.awaitingCommandAfterWake) {
+    // On desktop, keep continuous wake-word listening alive.
+    // On mobile, avoid background auto-restart loops that trigger browser blocks.
+    if (!IS_MOBILE && (state.wakeWordEnabled || state.awaitingCommandAfterWake)) {
       setTimeout(() => {
         try {
           rec.start();
@@ -496,39 +557,53 @@ function initSpeechRecognition() {
           // Ignore rapid restart errors
         }
       }, 100);
+    } else if (IS_MOBILE && state.awaitingCommandAfterWake) {
+      state.awaitingCommandAfterWake = false;
+      setAssistantState("standby", "Tap the orb to speak");
     }
   };
 
   state.recognition = rec;
-  if (state.wakeWordEnabled) {
+  if (state.wakeWordEnabled && !IS_MOBILE) {
     startListening();
   }
 }
 
 async function initAudioVisualizer() {
-  if (state.audioCtx) return;
+  if (state.analyser) return;
+  if (!navigator.mediaDevices?.getUserMedia) return;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    state.audioCtx = new AudioCtx();
+    if (!state.audioCtx) state.audioCtx = new AudioCtx();
+    if (state.audioCtx.state === "suspended") {
+      await state.audioCtx.resume();
+    }
     const source = state.audioCtx.createMediaStreamSource(stream);
     state.analyser = state.audioCtx.createAnalyser();
     state.analyser.fftSize = 128;
     source.connect(state.analyser);
     state.freqData = new Uint8Array(state.analyser.frequencyBinCount);
-  } catch {
-    // Visualizer falls back to ambient animation if mic unavailable
+  } catch (err) {
+    if (err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError")) {
+      showToast("Microphone permission denied. Allow mic access to use voice.");
+      els.liveTranscript.textContent = "Microphone blocked — allow mic permission in browser settings.";
+    }
   }
 }
 
 function startListening() {
+  if (!state.recognition) {
+    showToast("Voice recognition is not available in this browser.");
+    return;
+  }
   initAudioVisualizer();
-  if (state.recognition && !state.isRecognitionActive) {
+  if (!state.isRecognitionActive) {
     try {
       state.recognition.start();
       state.isRecognitionActive = true;
     } catch {
-      // Already started
+      // Already started or awaiting permission
     }
   }
 }
@@ -603,28 +678,30 @@ function closeSettingsModal() {
 /* ---------------- Event Listeners ---------------- */
 
 els.orbCoreBtn.addEventListener("click", () => {
+  unlockMobileAudio();
   window.speechSynthesis?.cancel();
-
-  // Stop & restart recognition fresh so it captures new speech cleanly
-  if (state.recognition && state.isRecognitionActive) {
-    try { state.recognition.stop(); } catch {}
-    state.isRecognitionActive = false;
-  }
 
   state.awaitingCommandAfterWake = true;
   clearTimeout(state._wakeTimeout);
   playWakeChime();
   setAssistantState("listening", "Listening for your command...");
 
+  // Start recognition synchronously inside the click handler so mobile browsers preserve the user gesture
+  if (state.recognition && !state.isRecognitionActive) {
+    startListening();
+  } else if (state.recognition && state.isRecognitionActive && !IS_MOBILE) {
+    try { state.recognition.stop(); } catch {}
+    state.isRecognitionActive = false;
+    setTimeout(() => startListening(), 150);
+  }
+
   // Master timeout: if nothing captured in 10 seconds, go back to standby
   state._wakeTimeout = setTimeout(() => {
     if (state.awaitingCommandAfterWake) {
       state.awaitingCommandAfterWake = false;
-      setAssistantState("standby", 'No command heard. Say "Hey Freddy" or click the orb again.');
+      setAssistantState("standby", 'No command heard. Say "Hey Freddy" or tap the orb again.');
     }
   }, 10000);
-
-  setTimeout(() => startListening(), 200);
 });
 
 els.wakeToggleBtn.addEventListener("click", async () => {
@@ -644,6 +721,7 @@ els.wakeToggleBtn.addEventListener("click", async () => {
 
 els.chatForm.addEventListener("submit", (e) => {
   e.preventDefault();
+  unlockMobileAudio();
   const val = els.textInput.value.trim();
   if (!val) return;
   els.textInput.value = "";
@@ -652,6 +730,7 @@ els.chatForm.addEventListener("submit", (e) => {
 
 document.querySelectorAll(".chip-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
+    unlockMobileAudio();
     const prompt = btn.dataset.prompt;
     if (prompt) sendToFreddy(prompt);
   });
@@ -752,10 +831,19 @@ if ("speechSynthesis" in window) {
   initSpeechRecognition();
   drawVisualizer();
 
-  // Browsers require a user gesture before microphone access.
-  // Auto-activate wake-word listening on first click/tap anywhere on page.
-  if (state.wakeWordEnabled && !state.isRecognitionActive) {
+  // Browsers require a user gesture before microphone/audio access.
+  if (IS_MOBILE) {
+    els.liveTranscript.textContent = "Tap the orb to speak with Freddy";
+    const unlockOnce = () => {
+      unlockMobileAudio();
+      document.removeEventListener("touchstart", unlockOnce);
+      document.removeEventListener("click", unlockOnce);
+    };
+    document.addEventListener("touchstart", unlockOnce, { once: true });
+    document.addEventListener("click", unlockOnce, { once: true });
+  } else if (state.wakeWordEnabled && !state.isRecognitionActive) {
     const activateMic = () => {
+      unlockMobileAudio();
       startListening();
       if (state.isRecognitionActive) {
         showToast('🎙️ Wake word active — say "Hey Freddy" anytime!');
