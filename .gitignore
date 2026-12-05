@@ -1,0 +1,25 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Node
+node_modules/
+
+# Secrets & local API keys
+.env
+.env.*
+freddy_config.json
+fredy_config.json
+*.key
+*.pem
+
+# OS / IDE / Logs
+.DS_Store
+Thumbs.db
+*.log

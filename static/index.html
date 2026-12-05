@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FREDDY — AI Voice Assistant</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-1" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-2" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <!-- Top HUD -->
+    <header class="hud-header">
+      <div class="brand">
+        <span class="brand-dot" id="apiStatusDot" title="API Connection Status"></span>
+        <div>
+          <h1 class="brand-title">FREDDY</h1>
+          <p class="brand-subtitle">NEURAL VOICE INTERFACE</p>
+        </div>
+      </div>
+
+      <div class="hud-controls">
+        <button id="wakeToggleBtn" class="hud-pill active" type="button" title="Toggle 'Hey Freddy' wake-word detection">
+          <span class="pill-indicator"></span>
+          <span id="wakeToggleLabel">Wake Word: ON</span>
+        </button>
+
+        <button id="settingsBtn" class="hud-btn" type="button" aria-label="Open Settings">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          <span>Settings</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Split Stage -->
+    <main class="main-stage">
+      <!-- Left / Center: Glowing Orb Core -->
+      <section class="orb-section" aria-label="Voice Core">
+        <div class="orb-stage" id="orbStage" data-state="standby">
+          <canvas id="visualizerCanvas" width="340" height="340"></canvas>
+          <div class="orb-ring orb-ring-outer"></div>
+          <div class="orb-ring orb-ring-mid"></div>
+          <button id="orbCoreBtn" class="orb-core" type="button" title="Click to talk to Freddy">
+            <span class="orb-core-inner"></span>
+            <span class="orb-mic-icon">
+              <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                <line x1="12" y1="19" x2="12" y2="23"></line>
+                <line x1="8" y1="23" x2="16" y2="23"></line>
+              </svg>
+            </span>
+          </button>
+        </div>
+
+        <div class="status-readout">
+          <span class="state-badge" id="stateBadge">STANDBY</span>
+          <p class="live-transcript" id="liveTranscript">Say "Hey Freddy" or click the orb to speak</p>
+        </div>
+
+        <div class="quick-actions">
+          <button class="chip-btn" type="button" data-prompt="What time is it and how is my system doing?">System Status</button>
+          <button class="chip-btn" type="button" data-prompt="Open calculator">Open Calculator</button>
+          <button class="chip-btn" type="button" data-prompt="Search Google for latest AI news">Search AI News</button>
+          <button class="chip-btn" type="button" data-prompt="Set volume to 50 percent">Volume 50%</button>
+        </div>
+      </section>
+
+      <!-- Right: Conversation & Command Stream -->
+      <section class="chat-panel" aria-label="Conversation">
+        <div class="chat-panel-header">
+          <span>COMMS LOG</span>
+          <div class="chat-header-actions">
+            <button id="stopSpeechBtn" class="mini-btn hidden" type="button">Stop Voice</button>
+            <button id="clearChatBtn" class="mini-btn" type="button">Clear</button>
+          </div>
+        </div>
+
+        <div id="chatLog" class="chat-log">
+          <div class="msg msg-assistant">
+            <div class="msg-meta">FREDDY</div>
+            <div class="msg-bubble">
+              Systems online. Say <strong>"Hey Freddy"</strong> followed by your request, or type below.
+            </div>
+          </div>
+        </div>
+
+        <form id="chatForm" class="chat-input-bar">
+          <input
+            id="textInput"
+            type="text"
+            placeholder="Type a command or ask Freddy anything..."
+            autocomplete="off"
+          />
+          <button id="sendBtn" class="send-btn" type="submit" aria-label="Send">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="22" y1="2" x2="11" y2="13"></line>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+            </svg>
+          </button>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="settingsTitle">Freddy Configuration</h2>
+        <button id="closeSettingsBtn" class="icon-close" type="button" aria-label="Close Settings">&times;</button>
+      </div>
+
+      <form id="settingsForm" class="modal-body">
+        <div class="field-group">
+          <label for="providerSelect">AI Provider</label>
+          <select id="providerSelect">
+            <option value="ollama">Local AI — Ollama (Free, No API Key)</option>
+            <option value="gemini">Google Gemini (Cloud API Key)</option>
+          </select>
+        </div>
+
+        <div id="ollamaFields">
+          <div class="field-row">
+            <div class="field-group">
+              <label for="ollamaUrlInput">Ollama Server URL</label>
+              <input id="ollamaUrlInput" type="text" value="http://127.0.0.1:11434" />
+            </div>
+            <div class="field-group">
+              <label for="ollamaModelInput">Ollama Model</label>
+              <input id="ollamaModelInput" type="text" list="ollamaModelsList" value="llama3.2" placeholder="e.g. llama3.2, qwen2.5" />
+              <datalist id="ollamaModelsList"></datalist>
+            </div>
+          </div>
+          <small id="ollamaStatusHint" class="field-hint">Checking local Ollama server...</small>
+        </div>
+
+        <div id="geminiFields" class="hidden">
+          <div class="field-group">
+            <label for="apiKeyInput">Gemini API Key</label>
+            <div class="input-with-toggle">
+              <input
+                id="apiKeyInput"
+                type="password"
+                placeholder="Paste your Gemini API key (AIza...)"
+                autocomplete="off"
+              />
+              <button id="toggleKeyVisibility" class="toggle-vis-btn" type="button">Show</button>
+            </div>
+            <small id="apiKeyStatus" class="field-hint">Not configured yet.</small>
+          </div>
+
+          <div class="field-group">
+            <label for="modelSelect">Gemini Model</label>
+            <select id="modelSelect">
+              <option value="gemini-3.8-flash">gemini-3.8-flash (Fast & Smart)</option>
+              <option value="gemini-3.8-pro">gemini-3.8-pro (Deep Reasoning)</option>
+              <option value="gemini-2.5-flash">gemini-2.5-flash (Legacy)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="wakeWordInput">Wake Phrase</label>
+          <input id="wakeWordInput" type="text" value="hey freddy" />
+        </div>
+
+        <div class="field-row switches">
+          <label class="switch-label">
+            <input id="wakeEnabledCheck" type="checkbox" checked />
+            <span>Enable Wake-Word Listening</span>
+          </label>
+          <label class="switch-label">
+            <input id="execCommandsCheck" type="checkbox" checked />
+            <span>Allow PC System Commands</span>
+          </label>
+        </div>
+
+        <div class="field-group">
+          <label for="voiceSelect">Text-to-Speech Voice</label>
+          <select id="voiceSelect">
+            <option value="">Auto (Best Natural Voice)</option>
+          </select>
+        </div>
+
+        <div class="field-row">
+          <div class="field-group">
+            <label for="ttsRateRange">Speech Rate: <span id="ttsRateVal">1.05</span>x</label>
+            <input id="ttsRateRange" type="range" min="0.7" max="1.6" step="0.05" value="1.05" />
+          </div>
+          <div class="field-group">
+            <label for="ttsPitchRange">Voice Pitch: <span id="ttsPitchVal">1.00</span></label>
+            <input id="ttsPitchRange" type="range" min="0.7" max="1.4" step="0.05" value="1.0" />
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button id="testVoiceBtn" class="btn-secondary" type="button">Test Voice</button>
+          <button id="saveSettingsBtn" class="btn-primary" type="submit">Save Settings</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
